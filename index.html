@@ -722,6 +722,8 @@ function loadAll(){
   STATE.types = JSON.parse(localStorage.getItem(K.types)||'null') || Object.assign({}, DEFAULT_TYPES);
   STATE.cols = JSON.parse(localStorage.getItem(K.cols)||'null') || Object.assign({}, DEFAULT_COLS);
   STATE.set = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem(K.set)||'{}'));
+  /* 旧版本可能把云端仓库名存成公开站点仓库，自动纠正到私有数据仓库（公开仓库不放台账） */
+  if(/^AC539\/inspection-workbench$/i.test(String(STATE.set.ghRepo||'').trim())) STATE.set.ghRepo='AC539/inspection-workbench-data';
   STATE.tasks = JSON.parse(localStorage.getItem(K.tasks)||'[]');
   /* 删除墓碑：{id,at} 列表。删除必须留痕，否则一端删掉的任务会被另一端合并回来 */
   STATE.tomb = normalizeTomb(JSON.parse(localStorage.getItem(K.tomb)||'[]'));
