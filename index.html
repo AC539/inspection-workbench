@@ -718,6 +718,32 @@ var STATUS = {
 };
 var STATE = {tasks:[], types:{}, cols:{}, set:{}, viewDate:null, selDate:null, batch:false, batchSel:{}, editingId:null, smsPreview:null, routePlan:null, deletedIds:[], tomb:[]};
 
+/* ================= 快捷方式引导（2026-12-25） =================
+   桌面快捷方式形如 https://ac539.github.io/inspection-workbench/#tk=<令牌>&repo=AC539/inspection-workbench-data
+   令牌只存在本机快捷方式与浏览器本地存储里，不进公开仓库；页面读到后立刻写进 localStorage 并从地址栏抹掉。
+   这样浏览器清过站点数据也不影响：再点一次快捷方式就自动恢复同步。 */
+var BOOT = {token:false, repo:''};
+var DEMO_TITLES = ['翡翠城物业服务中心','四川超越顶峰建筑工程有限公司','天府建工集团项目二部','蓉达物流园','川西机械厂','春熙路银座大厦'];
+function readHashBootstrap(){
+  var h = String(location.hash||'');
+  if(h.indexOf('tk=') < 0) return;
+  var q = {};
+  h.replace(/^#/, '').split('&').forEach(function(p){
+    var i = p.indexOf('=');
+    if(i > 0) q[p.slice(0,i)] = decodeURIComponent(p.slice(i+1));
+  });
+  if(!q.tk) return;
+  BOOT.token = true;
+  BOOT.repo = q.repo || 'AC539/inspection-workbench-data';
+  try{
+    var st = JSON.parse(localStorage.getItem(K.set) || '{}');
+    st.ghToken = q.tk;
+    st.ghRepo = BOOT.repo;
+    localStorage.setItem(K.set, JSON.stringify(st));
+  }catch(e){}
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){ location.hash = ''; }
+}
+
 function loadAll(){
   STATE.types = JSON.parse(localStorage.getItem(K.types)||'null') || Object.assign({}, DEFAULT_TYPES);
   STATE.cols = JSON.parse(localStorage.getItem(K.cols)||'null') || Object.assign({}, DEFAULT_COLS);
@@ -734,6 +760,13 @@ function loadAll(){
   STATE.tasks.forEach(function(t){
     if(t.status!=='pending'&&!t.date) t.status='pending';
   });
+  if(BOOT.token){
+    /* 由快捷方式带令牌进入：把首次打开时自动灌进来的演示任务清掉，真实台账从云端拉 */
+    var _demo = {};
+    DEMO_TITLES.forEach(function(t){ _demo[t] = 1; });
+    STATE.tasks = STATE.tasks.filter(function(t){ return !_demo[t.title]; });
+    localStorage.setItem(K.seeded,'1');
+  }
   if(!localStorage.getItem(K.seeded)){
     seedDemo();
     localStorage.setItem(K.seeded,'1');
@@ -4347,6 +4380,7 @@ function migrateFromKeys(){
 migrateFromKeys();
 
 /* ================= 启动 ================= */
+readHashBootstrap();
 loadAll();
 /* 旧格式配置自动迁移（幂等） */
 var _mig = migrateCfgs();
@@ -4355,6 +4389,10 @@ var now=new Date();
 STATE.viewDate=new Date(now.getFullYear(),now.getMonth(),1);
 renderAll();
 syncStart();
+if(BOOT.token){
+  toast('已载入云端同步配置，正在从云端拉取台账…');
+  downloadCloud();
+}
 </script>
 </body>
 </html>
