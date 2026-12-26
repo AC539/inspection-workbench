@@ -125,6 +125,16 @@ button{cursor:pointer;border:none;background:none;color:inherit}
 .pend-month.unknown{color:var(--orange);border-left-color:var(--orange)}
 .pend-month.unknown .pm-count{color:var(--orange);opacity:.75}
 #pendList .task-item{margin-bottom:6px}
+/* 顺路编排：区域 / 月份整组勾选按钮 */
+.route-all{margin-left:6px;padding:2px 9px;border-radius:8px;background:var(--accSoft);color:var(--acc);font-size:11.5px;font-weight:600;line-height:1.6;flex-shrink:0;white-space:nowrap}
+.route-all.on{background:var(--acc);color:#fff}
+.pend-month .route-all{margin-left:auto}
+.pend-region-hd .route-all{margin-left:2px;background:#fff;border:1px solid rgba(0,122,255,.25)}
+.pend-region-hd .route-all.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.pend-region-hd.warn .route-all{background:#fff;color:var(--orange);border-color:rgba(255,149,0,.35)}
+.pend-region-hd.warn .route-all.on{background:var(--orange);color:#fff}
+.pend-month.unknown .route-all{background:#FFF4E5;color:var(--orange)}
+.pend-month.unknown .route-all.on{background:var(--orange);color:#fff}
 /* 弹层 */
 .mask{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:100;display:none;align-items:flex-end;justify-content:center}
 .mask.show{display:flex;animation:fade .2s ease}
@@ -1553,14 +1563,10 @@ function pendMonthHtml(list){
   }
   return h;
 }
-function renderSide(){
-  var pend=STATE.tasks.filter(function(t){return t.status==='pending';});
-  document.getElementById('pendCount').textContent=pend.length+' 条待安排';
-  var html='';
-  if(!pend.length) html+='<div class="empty">没有待安排任务</div>';
-  /* ---- 按区域分块 ---- */
-  var located=pend.filter(function(t){return t.loc;});
-  var unlocated=pend.filter(function(t){return !t.loc;});
+/** 待安排任务按区域分块（主要辖区优先，其余按条数降序；无法定位单独一块置底）；key 用作顺路编排整组勾选 */
+function groupPendByRegion(list){
+  var located=list.filter(function(t){return t.loc;});
+  var unlocated=list.filter(function(t){return !t.loc;});
   var regionMap={};
   located.forEach(function(t){
     var r=pendRegionOf(t)||'未填写区域';
@@ -1576,17 +1582,20 @@ function renderSide(){
     if(regionMap[b].length!==regionMap[a].length) return regionMap[b].length-regionMap[a].length;
     return a.localeCompare(b);
   });
-  regionKeys.forEach(function(region){
-    var list=regionMap[region];
-    html+='<div class="pend-region" data-region="'+esc(region)+'">'
-      +'<div class="pend-region-hd"><span class="pr-name">'+esc(region)+'</span><span class="pr-count">'+list.length+' 项</span></div>'
-      +pendMonthHtml(list)+'</div>';
+  var blocks=regionKeys.map(function(r){ return {key:r, name:r, unloc:false, items:regionMap[r]}; });
+  if(unlocated.length) blocks.push({key:'__unloc', name:'无法确定位置', unloc:true, items:unlocated});
+  return blocks;
+}
+function renderSide(){
+  var pend=STATE.tasks.filter(function(t){return t.status==='pending';});
+  document.getElementById('pendCount').textContent=pend.length+' 条待安排';
+  var html='';
+  if(!pend.length) html+='<div class="empty">没有待安排任务</div>';
+  groupPendByRegion(pend).forEach(function(b){
+    html+='<div class="pend-region" data-region="'+esc(b.key)+'">'
+      +'<div class="pend-region-hd'+(b.unloc?' warn':'')+'"><span class="pr-name">'+esc(b.name)+'</span><span class="pr-count">'+b.items.length+' 项</span></div>'
+      +pendMonthHtml(b.items)+'</div>';
   });
-  if(unlocated.length){
-    html+='<div class="pend-region" data-region="__unloc">'
-      +'<div class="pend-region-hd warn"><span class="pr-name">无法确定位置</span><span class="pr-count">'+unlocated.length+' 项</span></div>'
-      +pendMonthHtml(unlocated)+'</div>';
-  }
   document.getElementById('pendList').innerHTML=html;
 }
 /** 取检验月份（下次检验日期 nextCheckDate，兼容 nextDate），归一化为 YYYY-MM；未填写返回 '' */
@@ -2015,64 +2024,66 @@ function closeRouteView(){
   renderSide();
 }
 function renderRouteView(){
-  var html='<div style="font-size:13px;color:var(--sub);margin-bottom:10px">起点：<b style="color:var(--txt)">'+esc(STATE.set.startDistrict)+'</b>（设置中可改）· 已按地理位置自动分组（开车 ≤10 分钟为邻近）</div>'
+  var html='<div style="font-size:13px;color:var(--sub);margin-bottom:10px">起点：<b style="color:var(--txt)">'+esc(STATE.set.startDistrict)+'</b>（设置中可改）· 按区域分块、块内按检验月份分组；勾选后点「开始智能排序」按车程排路线</div>'
     +'<div class="frow" style="margin-bottom:4px"><label>安排到哪一天</label>'
     +'<input type="date" id="routeDate" value="'+esc(STATE.routeDate)+'" style="width:100%;min-height:46px;border:1px solid var(--line2);border-radius:12px;padding:0 12px;background:var(--card)"></div>'
     +'<div id="routeList"></div>';
   document.getElementById('routeBody').innerHTML=html;
   renderRouteBody();
 }
-var ROUTE_CLUSTER_MIN=10;
-function clusterMin(a,b){
-  if(!a||!b||a.lat==null||a.lng==null||b.lat==null||b.lng==null) return 99;
-  var sp=STATE.set.speedKmh||25;
-  var km=haversine(a.lat,a.lng,b.lat,b.lng)*1.4;
-  return Math.max(1, Math.round(km/(sp/60)));
-}
-function clusterRoute(){
-  var groups=[];
-  STATE.tasks.forEach(function(t){
-    if(t.status!=='pending') return;
-    if(!t.loc||t.loc.lat==null){
-      var ug=null;
-      for(var i=0;i<groups.length;i++) if(groups[i].unloc){ ug=groups[i]; break; }
-      if(!ug){ ug={unloc:true, items:[]}; groups.push(ug); }
-      ug.items.push(t); return;
-    }
-    var target=null;
-    for(var i=0;i<groups.length;i++){
-      var g=groups[i];
-      if(g.unloc) continue;
-      for(var j=0;j<g.items.length;j++){
-        if(clusterMin(t.loc, g.items[j].loc)<=ROUTE_CLUSTER_MIN){ target=g; break; }
-      }
-      if(target) break;
-    }
-    if(target) target.items.push(t);
-    else groups.push({rep:t, items:[t]});
+/* 顺路编排列表：与「待安排」同格式 —— 先区域分块，块内按检验月份分组（未填写月份置底） */
+function routeTasksIn(regionKey, monthKey){
+  var hasMonth=monthKey!==undefined;
+  return STATE.tasks.filter(function(t){
+    if(t.status!=='pending') return false;
+    var k=t.loc?(pendRegionOf(t)||'未填写区域'):'__unloc';
+    if(k!==regionKey) return false;
+    if(hasMonth&&pendMonthOf(t)!==monthKey) return false;
+    return true;
   });
-  return groups;
+}
+function routeToggleSel(regionKey, monthKey){
+  var items=routeTasksIn(regionKey, monthKey);
+  if(!items.length) return;
+  var allOn=items.every(function(t){return STATE.routeSel[t.id];});
+  items.forEach(function(t){ if(allOn) delete STATE.routeSel[t.id]; else STATE.routeSel[t.id]=1; });
+  refreshRoute();
+}
+function routeAllBtn(regionKey, monthKey, items){
+  var on=items.length&&items.every(function(t){return STATE.routeSel[t.id];});
+  var arg=monthKey===undefined?"'"+esc(regionKey)+"'":"'"+esc(regionKey)+"','"+esc(monthKey)+"'";
+  return '<button class="route-all'+(on?' on':'')+'" onclick="routeToggleSel('+arg+')">'+(on?'取消全选':'全选')+'</button>';
 }
 function renderRouteBody(){
-  var groups=clusterRoute();
+  var pend=STATE.tasks.filter(function(t){return t.status==='pending';});
+  var blocks=groupPendByRegion(pend);
   var html='';
-  groups.forEach(function(g){
-    if(g.unloc){
-      html+='<div style="margin-top:12px"><div style="font-size:13px;font-weight:600;color:var(--red);margin-bottom:6px">无法定位 '+g.items.length+' 项（排序时放最后）</div>';
-      g.items.forEach(function(t){ html+=routeTaskItem(t); });
-      html+='</div>';
-      return;
+  if(!blocks.length) html='<div class="empty">没有待安排任务</div>';
+  blocks.forEach(function(b){
+    html+='<div class="pend-region" data-region="'+esc(b.key)+'">'
+      +'<div class="pend-region-hd'+(b.unloc?' warn':'')+'"><span class="pr-name">'+esc(b.name)+'</span>'
+      +'<span class="pr-count">'+b.items.length+' 项'+(b.unloc?' · 排序时放最后':'')+'</span>'
+      +routeAllBtn(b.key, undefined, b.items)+'</div>';
+    /* 块内按月分组 */
+    var byMonth={}, noMonth=[];
+    b.items.forEach(function(t){
+      var ym=pendMonthOf(t);
+      if(ym){ if(!byMonth[ym]) byMonth[ym]=[]; byMonth[ym].push(t); }
+      else noMonth.push(t);
+    });
+    Object.keys(byMonth).sort().forEach(function(ym){
+      var g=pendSortItems(byMonth[ym]);
+      html+='<div class="pend-month" data-month="'+ym+'"><span>'+esc(monthLabel(ym))+'</span><span class="pm-count">'+g.length+' 项</span>'
+        +routeAllBtn(b.key, ym, g)+'</div>';
+      g.forEach(function(t){ html+=routeTaskItem(t); });
+    });
+    if(noMonth.length){
+      html+='<div class="pend-month unknown" data-month=""><span>未填写检验月份</span><span class="pm-count">'+noMonth.length+' 项</span>'
+        +routeAllBtn(b.key, '', noMonth)+'</div>';
+      noMonth.forEach(function(t){ html+=routeTaskItem(t); });
     }
-    var allOn=g.items.every(function(t){return STATE.routeSel[t.id];});
-    var label=(g.rep.loc&&g.rep.loc.district?g.rep.loc.district:'附近')+' · 邻近组';
-    html+='<div style="margin-top:12px">'
-      +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
-      +'<span style="font-size:13px;font-weight:600;color:var(--sub)">'+esc(label)+' <span style="color:var(--hint);font-weight:400">'+g.items.length+' 项 · 车程≤10分钟</span></span>'
-      +'<button class="btn sm ghost" onclick="groupToggle(\''+g.rep.id+'\')">'+(allOn?'取消全选':'全选')+'</button></div>';
-    g.items.forEach(function(t){ html+=routeTaskItem(t); });
     html+='</div>';
   });
-  if(!groups.length) html='<div class="empty">没有待安排任务</div>';
   var list=document.getElementById('routeList');
   if(list) list.innerHTML=html;
   updateRouteCount();
@@ -2088,16 +2099,6 @@ function routeTaskItem(t){
 function toggleRouteSel(id){
   if(STATE.routeSel[id]) delete STATE.routeSel[id];
   else STATE.routeSel[id]=1;
-  refreshRoute();
-}
-function groupToggle(repId){
-  var groups=clusterRoute();
-  var g=null;
-  if(repId==='__unloc'){ g=groups.find(function(x){return x.unloc;}); }
-  else{ g=groups.find(function(x){return x.rep&&x.rep.id===repId;}); }
-  if(!g) return;
-  var allOn=g.items.every(function(t){return STATE.routeSel[t.id];});
-  g.items.forEach(function(t){ if(allOn) delete STATE.routeSel[t.id]; else STATE.routeSel[t.id]=1; });
   refreshRoute();
 }
 function refreshRoute(){
@@ -2140,7 +2141,7 @@ function planSelectedRoute(){
     var ids=Object.keys(STATE.routeSel);
     if(!ids.length){
       var res=document.getElementById('routeResult');
-      res.innerHTML='<div style="padding:14px 16px;background:#FFF8E6;border-radius:12px;font-size:13px;color:var(--orange);margin-top:12px;line-height:1.7">⚠️ 还没有勾选任务<br>请先在上方列表里点选要检验的任务（可点区名旁的「全选」整组勾选），再点「开始智能排序」。</div>';
+      res.innerHTML='<div style="padding:14px 16px;background:#FFF8E6;border-radius:12px;font-size:13px;color:var(--orange);margin-top:12px;line-height:1.7">⚠️ 还没有勾选任务<br>请先在上方列表里点选要检验的任务（可点区域或月份旁的「全选」整组勾选），再点「开始智能排序」。</div>';
       res.scrollIntoView({block:'start'});
       return;
     }
