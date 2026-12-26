@@ -110,6 +110,15 @@ button{cursor:pointer;border:none;background:none;color:inherit}
 .stat .l{font-size:11px;color:var(--sub);margin-top:2px}
 .group-title{font-size:12px;color:var(--sub);font-weight:600;margin:14px 0 6px;display:flex;align-items:center;gap:6px}
 /* 待安排：按检验月份分组 */
+/* 待安排：按区域分块 → 块内按检验月份分组 */
+.pend-region+.pend-region{margin-top:20px;padding-top:16px;border-top:1px dashed var(--line2)}
+.pend-region-hd{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;border-radius:10px;background:var(--accSoft)}
+.pend-region-hd .pr-name{font-size:13px;font-weight:700;color:var(--acc)}
+.pend-region-hd .pr-count{font-size:11px;color:var(--acc);opacity:.75;margin-left:auto}
+.pend-region-hd.warn{background:#FFF4E5}
+.pend-region-hd.warn .pr-name,.pend-region-hd.warn .pr-count{color:var(--orange)}
+.pend-region .pend-month{font-size:12px;margin:12px 0 6px}
+.pend-region-hd+.pend-month{margin-top:2px}
 .pend-month{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--txt);margin:14px 0 6px;padding-left:8px;border-left:3px solid var(--acc);line-height:1.4}
 .pend-month:first-child{margin-top:4px}
 .pend-month .pm-count{font-size:11.5px;font-weight:500;color:var(--hint)}
@@ -1510,30 +1519,73 @@ function renderCalendar(){
   });
   grid.innerHTML=html;
 }
+/* 待安排任务：先按区域分块（主要辖区优先），块内按检验月份分组，未填写月份置底 */
+var PEND_REGION_ORDER=['青羊区','彭州市','彭州'];
+function pendRegionOf(t){
+  if(t.loc&&t.loc.district) return t.loc.district;
+  if(t.area) return String(t.area).trim();
+  return '';
+}
+function pendSortItems(list){
+  return list.slice().sort(function(a,b){
+    var da=a.nextCheckDate||a.nextDate||'', db=b.nextCheckDate||b.nextDate||'';
+    if(da!==db) return da<db?-1:1;
+    return (a.time||'99:99').localeCompare(b.time||'99:99');
+  });
+}
+/** 一组任务按月分组（月份升序，未填写检验月份单独置底） */
+function pendMonthHtml(list){
+  var byMonth={}, noMonth=[];
+  list.forEach(function(t){
+    var ym=pendMonthOf(t);
+    if(ym){ if(!byMonth[ym]) byMonth[ym]=[]; byMonth[ym].push(t); }
+    else noMonth.push(t);
+  });
+  var h='';
+  Object.keys(byMonth).sort().forEach(function(ym){
+    var g=pendSortItems(byMonth[ym]);
+    h+='<div class="pend-month" data-month="'+ym+'">'+esc(monthLabel(ym))+'<span class="pm-count">'+g.length+' 项</span></div>';
+    g.forEach(function(t){ h+=taskItemHtml(t); });
+  });
+  if(noMonth.length){
+    h+='<div class="pend-month unknown" data-month="">未填写检验月份<span class="pm-count">'+noMonth.length+' 项</span></div>';
+    noMonth.forEach(function(t){ h+=taskItemHtml(t); });
+  }
+  return h;
+}
 function renderSide(){
   var pend=STATE.tasks.filter(function(t){return t.status==='pending';});
   document.getElementById('pendCount').textContent=pend.length+' 条待安排';
   var html='';
   if(!pend.length) html+='<div class="empty">没有待安排任务</div>';
-  /* 按检验月份（下次检验日期所在月）分组；未填写的单独一组置底 */
-  var byMonth={}, noMonth=[];
-  pend.forEach(function(t){
-    var ym=pendMonthOf(t);
-    if(ym){ if(!byMonth[ym]) byMonth[ym]=[]; byMonth[ym].push(t); }
-    else noMonth.push(t);
+  /* ---- 按区域分块 ---- */
+  var located=pend.filter(function(t){return t.loc;});
+  var unlocated=pend.filter(function(t){return !t.loc;});
+  var regionMap={};
+  located.forEach(function(t){
+    var r=pendRegionOf(t)||'未填写区域';
+    if(!regionMap[r]) regionMap[r]=[];
+    regionMap[r].push(t);
   });
-  Object.keys(byMonth).sort().forEach(function(ym){
-    var g=byMonth[ym].slice().sort(function(a,b){
-      var da=a.nextCheckDate||a.nextDate||'', db=b.nextCheckDate||b.nextDate||'';
-      if(da!==db) return da<db?-1:1;
-      return (a.time||'99:99').localeCompare(b.time||'99:99');
-    });
-    html+='<div class="pend-month" data-month="'+ym+'">'+esc(monthLabel(ym))+'<span class="pm-count">'+g.length+' 项</span></div>';
-    g.forEach(function(t){ html+=taskItemHtml(t); });
+  var regionKeys=Object.keys(regionMap);
+  regionKeys.sort(function(a,b){
+    var ia=PEND_REGION_ORDER.indexOf(a), ib=PEND_REGION_ORDER.indexOf(b);
+    if(ia>=0&&ib>=0) return ia-ib;
+    if(ia>=0) return -1;
+    if(ib>=0) return 1;
+    if(regionMap[b].length!==regionMap[a].length) return regionMap[b].length-regionMap[a].length;
+    return a.localeCompare(b);
   });
-  if(noMonth.length){
-    html+='<div class="pend-month unknown" data-month="">未填写检验月份<span class="pm-count">'+noMonth.length+' 项</span></div>';
-    noMonth.forEach(function(t){ html+=taskItemHtml(t); });
+  regionKeys.forEach(function(region){
+    var list=regionMap[region];
+    html+='<div class="pend-region" data-region="'+esc(region)+'">'
+      +'<div class="pend-region-hd"><span class="pr-name">'+esc(region)+'</span><span class="pr-count">'+list.length+' 项</span></div>'
+      +pendMonthHtml(list)+'</div>';
+  });
+  if(unlocated.length){
+    html+='<div class="pend-region" data-region="__unloc">'
+      +'<div class="pend-region-hd warn"><span class="pr-name">无法确定位置</span><span class="pr-count">'+unlocated.length+' 项</span></div>'
+      +pendMonthHtml(unlocated)+'</div>';
   }
   document.getElementById('pendList').innerHTML=html;
 }
